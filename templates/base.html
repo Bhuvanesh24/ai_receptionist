@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Clinic Dashboard{% endblock %}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f7fa; color: #333; }
+    nav { background: #1a73e8; color: white; padding: 0 24px; display: flex; align-items: center; height: 56px; gap: 24px; }
+    nav a { color: white; text-decoration: none; font-size: 14px; opacity: 0.85; }
+    nav a:hover { opacity: 1; }
+    nav .brand { font-weight: 600; font-size: 16px; opacity: 1; flex: 1; }
+    .container { max-width: 1100px; margin: 32px auto; padding: 0 24px; }
+    h1 { font-size: 22px; font-weight: 600; margin-bottom: 20px; color: #1a1a1a; }
+    h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+    .card { background: white; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.08); padding: 24px; margin-bottom: 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th { text-align: left; padding: 10px 12px; background: #f0f4ff; color: #444; font-weight: 600; border-bottom: 2px solid #e0e7ff; }
+    td { padding: 10px 12px; border-bottom: 1px solid #f0f0f0; }
+    tr:hover td { background: #fafbff; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; font-weight: 500; }
+    .badge-confirmed { background: #e6f4ea; color: #1e7e34; }
+    .badge-cancelled { background: #fce8e6; color: #c62828; }
+    .badge-completed { background: #e8f0fe; color: #1a73e8; }
+    .btn { display: inline-block; padding: 8px 16px; border-radius: 6px; font-size: 14px; font-weight: 500; cursor: pointer; border: none; text-decoration: none; }
+    .btn-primary { background: #1a73e8; color: white; }
+    .btn-primary:hover { background: #1557b0; }
+    .btn-danger { background: #fff; color: #c62828; border: 1px solid #c62828; }
+    .btn-danger:hover { background: #fce8e6; }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+    input, select { padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; width: 100%; }
+    label { font-size: 13px; font-weight: 500; color: #555; display: block; margin-bottom: 4px; }
+    .form-group { margin-bottom: 16px; }
+    .alert { padding: 12px 16px; border-radius: 6px; font-size: 14px; margin-bottom: 16px; }
+    .alert-error { background: #fce8e6; color: #c62828; }
+    .alert-success { background: #e6f4ea; color: #1e7e34; }
+    .token-number { font-size: 28px; font-weight: 700; color: #1a73e8; }
+  </style>
+</head>
+<body>
+  <nav>
+    <span class="brand">{{ clinic_name or "Clinic Dashboard" }}</span>
+    <a href="/dashboard/home">Tokens</a>
+    <a href="/dashboard/appointments">Appointments</a>
+    <a href="/dashboard/settings">Settings</a>
+    <a href="/dashboard/logout">Logout</a>
+  </nav>
+  <div class="container">
+    {% block content %}{% endblock %}
+  </div>
+</body>
+</html>

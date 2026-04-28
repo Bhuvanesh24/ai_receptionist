@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Clinic Login</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f7fa; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+    .card { background: white; border-radius: 10px; box-shadow: 0 2px 12px rgba(0,0,0,.1); padding: 40px; width: 360px; }
+    h1 { font-size: 22px; margin-bottom: 8px; color: #1a1a1a; }
+    p { font-size: 14px; color: #777; margin-bottom: 24px; }
+    label { font-size: 13px; font-weight: 500; color: #555; display: block; margin-bottom: 4px; }
+    input { padding: 10px 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; width: 100%; margin-bottom: 16px; }
+    button { width: 100%; padding: 10px; background: #1a73e8; color: white; border: none; border-radius: 6px; font-size: 15px; font-weight: 500; cursor: pointer; margin-top: 4px; }
+    button:hover { background: #1557b0; }
+    .alert { padding: 10px 14px; border-radius: 6px; font-size: 13px; margin-bottom: 16px; background: #fce8e6; color: #c62828; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Clinic Dashboard</h1>
+    <p>Sign in to manage your appointments</p>
+    {% if error %}
+    <div class="alert">{{ error }}</div>
+    {% endif %}
+    <form method="POST" action="/dashboard/login">
+      <label>Email</label>
+      <input type="email" name="email" required placeholder="admin@yourclinic.com">
+      <label>Password</label>
+      <input type="password" name="password" required placeholder="••••••••">
+      <button type="submit">Sign In</button>
+    </form>
+  </div>
+</body>
+</html>

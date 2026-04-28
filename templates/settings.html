@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Settings — {{ clinic_name }}{% endblock %}
+
+{% block content %}
+<h1>Clinic Settings</h1>
+
+{% if success %}
+<div class="alert alert-success">{{ success }}</div>
+{% endif %}
+{% if error %}
+<div class="alert alert-error">{{ error }}</div>
+{% endif %}
+
+<div class="card">
+  <h2>Receptionist Voice</h2>
+  <p style="font-size:13px;color:#777;margin-bottom:16px">
+    The selected voice is used for the <strong>entire call</strong> — it never changes mid-call.
+  </p>
+  <form method="POST" action="/dashboard/settings/voice">
+    <div class="form-group">
+      <label>Voice</label>
+      <select name="voice_id" style="max-width:320px">
+        {% for v in voices %}
+        <option value="{{ v.id }}" {% if v.id == current_voice %}selected{% endif %}>
+          {{ v.label }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Speaking Pace (0.5 = slow, 1.0 = normal, 1.5 = fast)</label>
+      <input type="range" name="voice_pace" min="0.5" max="1.5" step="0.05"
+             value="{{ current_pace }}" style="width:320px;padding:0"
+             oninput="document.getElementById('pace-val').textContent=this.value">
+      <span id="pace-val" style="font-size:13px;color:#555;margin-left:8px">{{ current_pace }}</span>
+    </div>
+    <button class="btn btn-primary" type="submit">Save Voice Settings</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Clinic Hours</h2>
+  <form method="POST" action="/dashboard/settings/hours">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:480px">
+      <div class="form-group">
+        <label>Open Time</label>
+        <input type="time" name="open_time" value="{{ open_time }}">
+      </div>
+      <div class="form-group">
+        <label>Close Time</label>
+        <input type="time" name="close_time" value="{{ close_time }}">
+      </div>
+      <div class="form-group">
+        <label>Lunch Start</label>
+        <input type="time" name="lunch_start" value="{{ lunch_start }}">
+      </div>
+      <div class="form-group">
+        <label>Lunch End</label>
+        <input type="time" name="lunch_end" value="{{ lunch_end }}">
+      </div>
+    </div>
+    <button class="btn btn-primary" type="submit">Save Hours</button>
+  </form>
+</div>
+{% endblock %}

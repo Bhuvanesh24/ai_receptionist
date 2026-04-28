@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Today's Tokens — {{ clinic_name }}{% endblock %}
+
+{% block content %}
+<h1>Today's Token Queue — {{ today }}</h1>
+
+{% if not appointments %}
+<div class="card">
+  <p style="color:#777;text-align:center;padding:24px 0">No appointments booked yet for today.</p>
+</div>
+{% else %}
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>#Token</th>
+        <th>Patient</th>
+        <th>Phone</th>
+        <th>Doctor</th>
+        <th>Time</th>
+        <th>Type</th>
+        <th>Status</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in appointments %}
+      <tr>
+        <td><span class="token-number">{{ a.token }}</span></td>
+        <td>{{ a.patient }}</td>
+        <td>{{ a.phone }}</td>
+        <td>{{ a.doctor }}</td>
+        <td>{{ a.time }}</td>
+        <td>{{ a.type.replace("_", " ").title() }}</td>
+        <td><span class="badge badge-{{ a.status }}">{{ a.status }}</span></td>
+        <td>
+          {% if a.status == "confirmed" %}
+          <form method="POST" action="/dashboard/appointments/{{ a.id }}/cancel" style="display:inline">
+            <button class="btn btn-danger btn-sm" onclick="return confirm('Cancel this appointment?')">Cancel</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<script>
+  // Auto-refresh every 30 seconds to catch new bookings from calls
+  setTimeout(() => location.reload(), 30000);
+</script>
+{% endblock %}

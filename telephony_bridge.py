@@ -1,112 +1,241 @@
 """
-Twilio Telephony Bridge for Skandha Clinic
--------------------------------------------------
-Replaces Exotel. Twilio provides Indian numbers (+91) and
-streams call audio via WebSocket to the Pipecat voice agent.
-
-Install:
-  pip install fastapi uvicorn twilio httpx python-dotenv
-
-Environment variables (.env):
-  TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxx
-  TWILIO_AUTH_TOKEN=xxxxxxxxxxxxxxxxx
-  TWILIO_PHONE_NUMBER=+914466XXXXXX   ← your Twilio India number
-  AGENT_WS_URL=wss://your-domain.com:8765
+Multi-Clinic Exotel Telephony Bridge
+-------------------------------------
+Receives inbound calls from Exotel, identifies the clinic by called number,
+streams audio via WebSocket to a per-call Pipecat voice pipeline.
 
 Run:
   uvicorn telephony_bridge:app --host 0.0.0.0 --port 8000
-  ngrok http 8000  ← paste ngrok URL into Twilio Console webhook
+  ngrok http 8000  ← paste ngrok URL into Exotel AppLet webhook
+
+Environment variables (.env):
+  EXOTEL_API_KEY=your_api_key
+  EXOTEL_API_TOKEN=your_api_token
+  EXOTEL_ACCOUNT_SID=your_account_sid
+  EXOTEL_PHONE_NUMBER=0XXXXXXXXXX
+  AGENT_WS_BASE_URL=wss://your-domain.com   ← base (no path)
+  JWT_SECRET=your_secret
+  SARVAM_API_KEY=your_sarvam_key
+  GROQ_API_KEY=your_groq_key
 """
 
-from fastapi import FastAPI, Request, Form
-from fastapi.responses import PlainTextResponse
-from twilio.rest import Client
-from twilio.twiml.voice_response import VoiceResponse, Connect, Stream
+import asyncio
+import json
 import os
+
+import httpx
 from dotenv import load_dotenv
+from fastapi import FastAPI, Request, Form, WebSocket, WebSocketDisconnect
+from fastapi.responses import PlainTextResponse
+from sqlalchemy.orm import Session
+
+from database import get_db, init_db, SessionLocal
+from models import Clinic, Doctor
 
 load_dotenv()
 
+EXOTEL_API_KEY   = os.getenv("EXOTEL_API_KEY")
+EXOTEL_API_TOKEN = os.getenv("EXOTEL_API_TOKEN")
+EXOTEL_SID       = os.getenv("EXOTEL_ACCOUNT_SID")
+EXOTEL_FROM      = os.getenv("EXOTEL_PHONE_NUMBER")
+AGENT_WS_BASE    = os.getenv("AGENT_WS_BASE_URL", "wss://your-domain.com")
+
 app = FastAPI()
 
-TWILIO_SID   = os.getenv("TWILIO_ACCOUNT_SID")
-TWILIO_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
-TWILIO_FROM  = os.getenv("TWILIO_PHONE_NUMBER")
-AGENT_WS_URL = os.getenv("AGENT_WS_URL", "wss://your-domain.com:8765")
+from clinic_router import router as clinic_api_router
+from admin_router import router as admin_router
 
-twilio_client = Client(TWILIO_SID, TWILIO_TOKEN)
+app.include_router(clinic_api_router)
+app.include_router(admin_router)
 
 
-@app.post("/call/incoming")
-async def handle_incoming_call(
-    request: Request,
-    From: str = Form(default="Unknown"),
-    CallSid: str = Form(default=""),
-):
-    """
-    Twilio hits this webhook the moment a patient calls.
-    We respond with TwiML that streams the call audio to our Pipecat agent.
-    """
-    print(f"[Incoming] Call from {From} | SID: {CallSid}")
+@app.on_event("startup")
+def on_startup():
+    init_db()
+    from scheduler import start_scheduler
+    start_scheduler()
+    print("[Bridge] Database initialised.")
 
-    response = VoiceResponse()
 
-    # <Connect><Stream> — sends real-time audio to our WebSocket agent
-    connect = Connect()
-    stream = Stream(url=AGENT_WS_URL)
-    stream.parameter(name="caller_number", value=From)
-    stream.parameter(name="call_sid", value=CallSid)
-    stream.parameter(name="clinic", value="Skandha Clinic")
-    connect.append(stream)
-    response.append(connect)
+# ── Clinic config loader ──────────────────────────────────────────────────────
 
-    return PlainTextResponse(content=str(response), media_type="text/xml")
+def load_clinic_config(clinic_id: int) -> dict | None:
+    db = SessionLocal()
+    try:
+        clinic = db.query(Clinic).filter_by(id=clinic_id).first()
+        if not clinic:
+            return None
+        doctors = db.query(Doctor).filter_by(clinic_id=clinic_id).all()
+        return {
+            "clinic_id": clinic.id,
+            "name": clinic.name,
+            "phone_number": clinic.phone_number,
+            "specialty": clinic.specialty,
+            "working_days": clinic.working_days,
+            "open_time": clinic.open_time,
+            "close_time": clinic.close_time,
+            "lunch_start": clinic.lunch_start,
+            "lunch_end": clinic.lunch_end,
+            "voice_id": clinic.voice_id,
+            "voice_pace": clinic.voice_pace,
+            "doctors": [
+                {
+                    "name": d.name,
+                    "specialty": d.specialty,
+                    "available_days": d.available_days,
+                    "slot_minutes": d.slot_minutes,
+                    "followup_minutes": d.followup_minutes,
+                }
+                for d in doctors
+            ],
+        }
+    finally:
+        db.close()
 
+
+# ── Incoming call webhook ─────────────────────────────────────────────────────
+
+@app.api_route("/call/incoming", methods=["GET", "POST"])
+async def handle_incoming_call(request: Request):
+    params = dict(request.query_params)
+    if request.method == "POST":
+        form = await request.form()
+        params.update(dict(form))
+
+    caller = params.get("From") or params.get("CallFrom", "Unknown")
+    called = params.get("To") or params.get("CallTo") or EXOTEL_FROM or ""
+    call_sid = params.get("CallSid", "")
+
+    print(f"[Incoming] From {caller} → {called} | SID: {call_sid}")
+
+    db = SessionLocal()
+    try:
+        clinic = db.query(Clinic).filter_by(phone_number=called).first()
+        # Fallback: try without country prefix
+        if clinic is None and called.startswith("+91"):
+            clinic = db.query(Clinic).filter_by(phone_number=called[3:]).first()
+        if clinic is None and called.startswith("0"):
+            clinic = db.query(Clinic).filter_by(phone_number="91" + called[1:]).first()
+    finally:
+        db.close()
+
+    if clinic is None:
+        print(f"[Incoming] No clinic found for number {called} — rejecting call")
+        return PlainTextResponse(
+            '<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>',
+            media_type="text/xml",
+        )
+
+    ws_url = f"{AGENT_WS_BASE}/ws/{clinic.id}/{call_sid}"
+    exoml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect>
+    <Stream url="{ws_url}">
+      <Parameter name="caller_number" value="{caller}" />
+      <Parameter name="call_sid" value="{call_sid}" />
+      <Parameter name="clinic_id" value="{clinic.id}" />
+      <Parameter name="clinic_name" value="{clinic.name}" />
+    </Stream>
+  </Connect>
+</Response>"""
+
+    print(f"[Incoming] Routing to clinic={clinic.name} ws={ws_url}")
+    return PlainTextResponse(content=exoml, media_type="text/xml")
+
+
+# ── Call status webhook ───────────────────────────────────────────────────────
 
 @app.post("/call/status")
 async def call_status(
     CallSid: str = Form(default=""),
-    CallStatus: str = Form(default=""),
-    CallDuration: str = Form(default="0"),
+    Status: str = Form(default=""),
+    Duration: str = Form(default="0"),
     From: str = Form(default=""),
 ):
-    """
-    Twilio posts call lifecycle events here.
-    Use this to log call analytics to your dashboard.
-    """
-    print(f"[Status] {CallSid} | {From} | {CallStatus} | {CallDuration}s")
-
-    # TODO: Save to your database for the clinic dashboard
-    # db.log_call(sid=CallSid, caller=From, status=CallStatus, duration=int(CallDuration))
-
+    print(f"[Status] {CallSid} | {From} | {Status} | {Duration}s")
     return PlainTextResponse("OK")
 
 
+# ── Per-call WebSocket endpoint ───────────────────────────────────────────────
+
+@app.websocket("/ws/{clinic_id}/{call_sid}")
+async def per_call_websocket(ws: WebSocket, clinic_id: int, call_sid: str):
+    """
+    Each call gets its own WebSocket connection and its own Pipecat pipeline.
+    Voice is loaded from DB and stays fixed for this entire call.
+    """
+    await ws.accept()
+    print(f"[WS] Call connected: clinic={clinic_id} call_sid={call_sid}")
+
+    clinic_config = load_clinic_config(clinic_id)
+    if clinic_config is None:
+        print(f"[WS] Clinic {clinic_id} not found — closing")
+        await ws.close()
+        return
+
+    print(f"[WS] Starting pipeline for {clinic_config['name']} with voice={clinic_config['voice_id']}")
+
+    try:
+        from agent import run_pipeline_ws
+        await run_pipeline_ws(clinic_config, ws)
+    except Exception as e:
+        print(f"[WS] Pipeline error: {e}")
+    finally:
+        print(f"[WS] Call ended: clinic={clinic_id} call_sid={call_sid}")
+
+
+# ── Health check ──────────────────────────────────────────────────────────────
+
 @app.get("/health")
 async def health():
-    return {"status": "Kavitha is ready", "clinic": "Skandha Clinic"}
+    db = SessionLocal()
+    try:
+        clinic_count = db.query(Clinic).count()
+    finally:
+        db.close()
+    return {"status": "ok", "clinics": clinic_count}
 
 
-# ── Send SMS confirmation after booking ──────────────────────────────────────
+# ── SMS helpers ───────────────────────────────────────────────────────────────
 
-def send_sms_confirmation(to_number: str, patient_name: str, doctor: str, date: str, time: str):
-    """
-    Called from agent.py after a successful appointment booking.
-    Sends Tamil + English confirmation SMS via Twilio.
-    """
+async def send_sms_confirmation(
+    to_number: str, patient_name: str, doctor: str, date: str, time: str, token: int = 0
+):
     message_body = (
         f"வணக்கம் {patient_name}!\n"
-        f"Skandha Clinic appointment confirmed.\n"
+        f"Appointment confirmed.\n"
+        f"Token No: {token}\n"
         f"Doctor: {doctor}\n"
         f"Date: {date} at {time}\n"
-        f"Address: 246A, 11th St, Anna Nagar West, Chennai.\n"
-        f"Questions? Call 094865 15747."
+        f"Please arrive 5 minutes early."
     )
 
-    message = twilio_client.messages.create(
-        body=message_body,
-        from_=TWILIO_FROM,
-        to=to_number,
+    url = f"https://api.exotel.com/v1/Accounts/{EXOTEL_SID}/Sms/send.json"
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            url,
+            auth=(EXOTEL_API_KEY, EXOTEL_API_TOKEN),
+            data={"From": EXOTEL_FROM, "To": to_number, "Body": message_body},
+        )
+        response.raise_for_status()
+        sid = response.json().get("SMSMessage", {}).get("Sid", "")
+        print(f"[SMS] Sent to {to_number} | SID: {sid}")
+        return sid
+
+
+async def send_sms_reminder(to_number: str, patient_name: str, doctor: str, date: str, time: str, token: int = 0):
+    message_body = (
+        f"வணக்கம் {patient_name}!\n"
+        f"Reminder: Appointment tomorrow.\n"
+        f"Token No: {token} | Doctor: {doctor}\n"
+        f"Date: {date} at {time}"
     )
-    print(f"[SMS] Sent to {to_number} | SID: {message.sid}")
-    return message.sid
+    url = f"https://api.exotel.com/v1/Accounts/{EXOTEL_SID}/Sms/send.json"
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            url,
+            auth=(EXOTEL_API_KEY, EXOTEL_API_TOKEN),
+            data={"From": EXOTEL_FROM, "To": to_number, "Body": message_body},
+        )
+        response.raise_for_status()
+        print(f"[SMS Reminder] Sent to {to_number}")
